@@ -282,6 +282,11 @@ impl Transport for KnxTransport {
         transport::Waiting::Waits("a read of the socket waits for a tunnelling frame")
     }
 
+    /// KNXnet/IP tunnelling over UDP.
+    fn listens_over(&self) -> transport::Carrier {
+        transport::Carrier::Udp
+    }
+
     /// No client connecting is not an error: an empty vector. Served on the
     /// socket its open bound and kept, so a client's connect sent
     /// between two receives waits in its buffer. The client waits for the

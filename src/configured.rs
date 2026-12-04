@@ -62,6 +62,8 @@ mod tests {
         let receiver =
             KnxTransport::open("0.0.0.0:3671", Applies::Receive, &given[1..]).expect("built");
         assert_eq!(receiver.bind, "0.0.0.0:3671");
+        let over = transport::Transport::listens_over(&receiver);
+        assert_eq!(over, transport::Carrier::Udp, "KNXnet/IP over UDP");
         // Left out, the Location waits the default it declares.
         let unsaid = declared.read(Applies::Receive, &[]).expect("read");
         let timeout = unsaid.optional_duration(transport::configured::TIMEOUT);
