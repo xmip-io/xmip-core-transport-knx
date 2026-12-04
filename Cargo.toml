@@ -3,7 +3,7 @@ name = "xmip-core-transport-knx"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-repository = "https://github.com/IlleNilsson/xmip-core-transport-knx"
+repository = "https://github.com/xmip-io/xmip-core-transport-knx"
 description = "KNX transport: KNXnet/IP tunnelling over UDP — a connection, tunnelling requests acknowledged in sequence, cEMI L_Data frames to a group address; a Stream longer than one telegram travels as a sequence of extended frames; an in-process tunnelling server stands in for the interface. A xmip-core-transport technology."
 publish.workspace = true
 
