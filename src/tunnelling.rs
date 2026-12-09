@@ -64,21 +64,14 @@ impl Service {
     /// A frame longer than its header's total length can say.
     pub fn encode(&self) -> Result<Vec<u8>> {
         let (service, body): (u16, Vec<u8>) = match self {
-            Self::ConnectRequest => {
-                let mut body = HPAI.to_vec();
-                body.extend_from_slice(&HPAI);
-                body.extend_from_slice(&CRI);
-                (CONNECT_REQUEST, body)
-            }
+            Self::ConnectRequest => (CONNECT_REQUEST, [&HPAI[..], &HPAI, &CRI].concat()),
             Self::ConnectResponse {
                 channel,
                 status,
                 address,
             } => {
-                let mut body = vec![*channel, *status];
-                body.extend_from_slice(&HPAI);
-                body.extend_from_slice(&[0x04, 0x04]);
-                body.extend_from_slice(&address.to_be_bytes());
+                let head = [*channel, *status];
+                let body = [&head[..], &HPAI, &[0x04, 0x04], &address.to_be_bytes()].concat();
                 (CONNECT_RESPONSE, body)
             }
             Self::TunnellingRequest {
@@ -86,8 +79,7 @@ impl Service {
                 sequence,
                 cemi,
             } => {
-                let mut body = vec![0x04, *channel, *sequence, 0x00];
-                body.extend_from_slice(cemi);
+                let body = [&[0x04, *channel, *sequence, 0x00][..], cemi.as_slice()].concat();
                 (TUNNELLING_REQUEST, body)
             }
             Self::TunnellingAck {
@@ -96,8 +88,7 @@ impl Service {
                 status,
             } => (TUNNELLING_ACK, vec![0x04, *channel, *sequence, *status]),
             Self::DisconnectRequest { channel } => {
-                let mut body = vec![*channel, 0x00];
-                body.extend_from_slice(&HPAI);
+                let body = [&[*channel, 0x00][..], &HPAI].concat();
                 (DISCONNECT_REQUEST, body)
             }
             Self::DisconnectResponse { channel, status } => {
@@ -110,10 +101,11 @@ impl Service {
             .checked_add(6)
             .and_then(|counted| u16::try_from(counted).ok())
             .ok_or_else(|| protocol_error("a frame longer than its total length can say"))?;
-        let mut out = HEADER.to_vec();
+        let mut out = Vec::with_capacity(usize::from(total));
+        out.extend_from_slice(&HEADER);
         out.extend_from_slice(&service.to_be_bytes());
         out.extend_from_slice(&total.to_be_bytes());
-        out.extend(body);
+        out.extend_from_slice(&body);
         Ok(out)
     }
 
