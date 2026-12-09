@@ -64,6 +64,11 @@ impl Interface {
     /// # Errors
     /// Where the socket could not be read, or the client broke the
     /// protocol.
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "the tunnel is held while it is served, so a second serve on the socket waits \
+                  and takes no telegram of the Stream this one assembles"
+    )]
     pub fn serve(
         &self,
         socket: &UdpSocket,
@@ -127,7 +132,9 @@ impl Interface {
                         answering.send(&acknowledgement(sequence, status).encode()?)
                     });
                     let from = tunnel.peer;
-                    return Ok(Some(Arrived::whole(origin, bytes, verdict).from_peer(from)));
+                    return Ok(Some(
+                        Arrived::whole(origin, bytes, verdict).observing_peer(from),
+                    ));
                 }
                 Service::DisconnectRequest { .. } => {
                     *open = None;

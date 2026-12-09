@@ -1,4 +1,10 @@
 #![forbid(unsafe_code)]
+// Bytes off the wire are a Party's: arithmetic on them is checked, and every
+// index into them is a `get`. A test indexes the bytes it built itself.
+#![cfg_attr(
+    not(test),
+    warn(clippy::arithmetic_side_effects, clippy::indexing_slicing)
+)]
 
 //! Streams that arrive over KNX. One group value write is one Stream where
 //! it fits an extended frame; a longer Stream travels as a sequence of
@@ -139,11 +145,9 @@ impl KnxTransport {
     }
 
     fn next(socket: &UdpSocket) -> Result<(Service, SocketAddr)> {
-        let mut buffer = vec![0u8; MAX_FRAME];
-        let (read, peer) = socket
-            .recv_from(&mut buffer)
-            .map_err(|e| classify("waiting for a tunnelling frame", &e))?;
-        Ok((Service::decode(&buffer[..read])?, peer))
+        let mut buffer = [0u8; MAX_FRAME];
+        let (bytes, peer) = transport::socket::receive_datagram(socket, &mut buffer)?;
+        Ok((Service::decode(bytes)?, peer))
     }
 
     fn exchange(socket: &UdpSocket, to: &str, service: &Service) -> Result<Service> {
@@ -250,17 +254,14 @@ pub fn chunks(bytes: &[u8]) -> Vec<Vec<u8>> {
     } else {
         bytes.chunks(MAX_CHUNK).collect()
     };
-    let count = pieces.len();
+    // At least one piece, so the last is one below the count.
+    let last = pieces.len().saturating_sub(1);
     pieces
         .into_iter()
         .enumerate()
         .map(|(index, piece)| {
-            let flags =
-                if index == 0 { FIRST } else { 0 } | if index + 1 == count { LAST } else { 0 };
-            let mut out = Vec::with_capacity(piece.len() + 1);
-            out.push(flags);
-            out.extend_from_slice(piece);
-            out
+            let flags = if index == 0 { FIRST } else { 0 } | if index == last { LAST } else { 0 };
+            [&[flags][..], piece].concat()
         })
         .collect()
 }
@@ -367,6 +368,7 @@ impl Loopback for KnxTransport {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::assert_matches;
     use transport::payload::edge_payloads;
 
     /// The shapes a protocol breaks on, as the System Tests list them.
@@ -408,8 +410,8 @@ mod tests {
         );
         let long = vec![7; 1000];
         assert_eq!(loopback.round(&long).expect("four telegrams").bytes, long);
-        assert!(loopback.ceiling().is_none());
-        assert!(loopback.refuses(b"anything").is_none());
+        assert_matches!(loopback.ceiling(), None);
+        assert_matches!(loopback.refuses(b"anything"), None);
         assert_eq!(loopback.name(), "knx");
         assert!(loopback.directions().receives() && loopback.directions().sends());
         assert!(loopback.claims().is_none());
@@ -444,10 +446,9 @@ mod tests {
             "{}",
             arrived.origin_uri
         );
-        assert!(
-            KnxTransport::loopback()
-                .send("knx://127.0.0.1:1/9/9/9", b"x")
-                .is_err()
+        assert_matches!(
+            KnxTransport::loopback().send("knx://127.0.0.1:1/9/9/9", b"x"),
+            Err(_)
         );
         server.listening().expect("listens");
         assert!(
