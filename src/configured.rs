@@ -53,9 +53,9 @@ mod tests {
             ("group".to_string(), Given::Text("1/2/4".to_string())),
             ("timeout".to_string(), Given::Text("2s".to_string())),
         ];
-        let sender = KnxTransport::open("192.168.1.20:3671", Applies::Send, &given).expect("built");
+        let sender = KnxTransport::open("192.0.2.20:3671", Applies::Send, &given).expect("built");
         assert_eq!(sender.bind, ANY_LOCAL);
-        assert_eq!(sender.interface, "192.168.1.20:3671");
+        assert_eq!(sender.interface, "192.0.2.20:3671");
         assert_eq!(sender.group, GroupAddress::new(1, 2, 4));
         assert_eq!(sender.timeout, Duration::from_secs(2));
 
