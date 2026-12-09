@@ -42,17 +42,14 @@ mod tests {
     use super::*;
     use crate::declaration::{ANY_LOCAL, DEFAULT_TIMEOUT};
     use std::time::Duration;
-    use xcore::settings::{Applies, Given};
+    use xcore::settings::{Applies, given};
 
     #[test]
     fn knx_declares_its_settings_and_reads_through_them() {
         let declared = KnxTransport::SETTINGS;
-        assert!(declared.problems().is_empty(), "{:?}", declared.problems());
+        declared.assert_sound();
 
-        let given = [
-            ("group".to_string(), Given::Text("1/2/4".to_string())),
-            ("timeout".to_string(), Given::Text("2s".to_string())),
-        ];
+        let given = [given("group", "1/2/4"), given("timeout", "2s")];
         let sender = KnxTransport::open("192.168.1.20:3671", Applies::Send, &given).expect("built");
         assert_eq!(sender.bind, ANY_LOCAL);
         assert_eq!(sender.interface, "192.168.1.20:3671");
