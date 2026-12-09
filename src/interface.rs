@@ -26,6 +26,7 @@ pub const DATA_CONNECTION_ERROR: u8 = 0x26;
 const CHANNEL: u8 = 1;
 
 /// The tunnel a client holds open: who it is, and the Stream arriving.
+#[derive(Debug)]
 struct Tunnel {
     peer: SocketAddr,
     group: GroupAddress,
@@ -37,7 +38,7 @@ struct Tunnel {
 
 /// The tunnel open on a Receive Location's socket, kept between receives.
 /// A copy of a transport serves its own, as a kept socket is its own.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Interface {
     tunnel: Mutex<Option<Tunnel>>,
 }
@@ -123,7 +124,7 @@ impl Interface {
                             Verdict::Accepted | Verdict::Refused(_) => tunnelling::OK,
                             Verdict::Failed => DATA_CONNECTION_ERROR,
                         };
-                        answering.send(&acknowledgement(sequence, status).encode())
+                        answering.send(&acknowledgement(sequence, status).encode()?)
                     });
                     let from = tunnel.peer;
                     return Ok(Some(Arrived::whole(origin, bytes, verdict).from_peer(from)));
@@ -172,7 +173,7 @@ const fn acknowledgement(sequence: u8, status: u8) -> Service {
 
 fn answer(socket: &UdpSocket, peer: SocketAddr, service: &Service) -> Result<()> {
     socket
-        .send_to(&service.encode(), peer)
+        .send_to(&service.encode()?, peer)
         .map(drop)
         .map_err(|e| classify("answering the client", &e))
 }

@@ -92,7 +92,7 @@ const MAX_FRAME: usize = 6 + 4 + 9 + 2 + cemi::MAX_DATA;
 
 /// One end of a tunnel: a client of an interface, or the interface's end.
 #[cfg(feature = "default")]
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct KnxTransport {
     bind: String,
     interface: String,
@@ -148,7 +148,7 @@ impl KnxTransport {
 
     fn exchange(socket: &UdpSocket, to: &str, service: &Service) -> Result<Service> {
         socket
-            .send_to(&service.encode(), to)
+            .send_to(&service.encode()?, to)
             .map_err(|e| classify("sending a tunnelling frame", &e))?;
         Self::next(socket).map(|(answer, _)| answer)
     }
@@ -208,12 +208,13 @@ impl KnxTransport {
             }
             _ => return Err(protocol_error("not a connect response")),
         };
-        for (sequence, chunk) in chunks(bytes).into_iter().enumerate() {
+        // The sequence counter runs round its byte.
+        for (sequence, chunk) in (0..=u8::MAX).cycle().zip(chunks(bytes)) {
             let telegram = Telegram::new(self.source, group, &chunk)?;
             let request = Service::TunnellingRequest {
                 channel,
-                sequence: u8::try_from(sequence % 256).unwrap_or(0),
-                cemi: telegram.encode(cemi::L_DATA_REQ),
+                sequence,
+                cemi: telegram.encode(cemi::L_DATA_REQ)?,
             };
             Self::acknowledged(&socket, to, &request)?;
         }

@@ -59,8 +59,10 @@ pub enum Service {
 
 impl Service {
     /// The frame as the datagram carries it.
-    #[must_use]
-    pub fn encode(&self) -> Vec<u8> {
+    ///
+    /// # Errors
+    /// A frame longer than its header's total length can say.
+    pub fn encode(&self) -> Result<Vec<u8>> {
         let (service, body): (u16, Vec<u8>) = match self {
             Self::ConnectRequest => {
                 let mut body = HPAI.to_vec();
@@ -102,12 +104,13 @@ impl Service {
                 (DISCONNECT_RESPONSE, vec![*channel, *status])
             }
         };
-        let total = u16::try_from(6 + body.len()).unwrap_or(u16::MAX);
+        let total = u16::try_from(6 + body.len())
+            .map_err(|_| protocol_error("a frame longer than its total length can say"))?;
         let mut out = HEADER.to_vec();
         out.extend_from_slice(&service.to_be_bytes());
         out.extend_from_slice(&total.to_be_bytes());
         out.extend(body);
-        out
+        Ok(out)
     }
 
     /// The frame `bytes` carry.
@@ -191,12 +194,12 @@ mod tests {
             },
         ];
         for service in services {
-            let bytes = service.encode();
+            let bytes = service.encode().expect("encode");
             assert_eq!(&bytes[..2], &HEADER);
             assert_eq!(usize::from(bytes[5]), bytes.len());
             assert_eq!(Service::decode(&bytes).expect("decode"), service);
         }
-        let connect = Service::ConnectRequest.encode();
+        let connect = Service::ConnectRequest.encode().expect("encode");
         assert_eq!(connect.len(), 26, "header, two HPAIs, CRI");
         assert_eq!(&connect[2..4], &[0x02, 0x05]);
     }
@@ -208,7 +211,8 @@ mod tests {
             sequence: 0,
             status: OK,
         }
-        .encode();
+        .encode()
+        .expect("encode");
         assert!(Service::decode(&bytes[..5]).is_err(), "cut off");
         assert!(Service::decode(&bytes[..9]).is_err(), "total length");
         let mut bad = bytes.clone();

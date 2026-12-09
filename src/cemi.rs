@@ -119,8 +119,12 @@ impl Telegram {
     }
 
     /// The frame under `message_code`, standard where the data fits.
-    #[must_use]
-    pub fn encode(&self, message_code: u8) -> Vec<u8> {
+    ///
+    /// # Errors
+    /// Data over [`MAX_DATA`], whose length the frame's byte cannot say.
+    pub fn encode(&self, message_code: u8) -> Result<Vec<u8>> {
+        let length = u8::try_from(1 + self.data.len())
+            .map_err(|_| protocol_error("more data than one extended frame carries"))?;
         let control = if self.data.len() <= MAX_STANDARD_DATA {
             CONTROL_STANDARD
         } else {
@@ -129,10 +133,10 @@ impl Telegram {
         let mut out = vec![message_code, 0, control, CONTROL_GROUP];
         out.extend_from_slice(&self.source.0.to_be_bytes());
         out.extend_from_slice(&self.destination.0.to_be_bytes());
-        out.push(u8::try_from(1 + self.data.len()).unwrap_or(u8::MAX));
+        out.push(length);
         out.extend_from_slice(&GROUP_VALUE_WRITE);
         out.extend_from_slice(&self.data);
-        out
+        Ok(out)
     }
 
     /// The message code and telegram `bytes` carry.
@@ -184,7 +188,7 @@ mod tests {
             &[0x01],
         )
         .expect("telegram");
-        let bytes = telegram.encode(L_DATA_REQ);
+        let bytes = telegram.encode(L_DATA_REQ).expect("encode");
         assert_eq!(
             bytes,
             [
@@ -201,7 +205,7 @@ mod tests {
             &[7; MAX_DATA],
         )
         .expect("telegram");
-        let bytes = long.encode(L_DATA_IND);
+        let bytes = long.encode(L_DATA_IND).expect("encode");
         assert_eq!(bytes[2], 0x3c, "extended");
         assert_eq!(bytes[8], 255);
         assert_eq!(
@@ -209,13 +213,23 @@ mod tests {
             (L_DATA_IND, long)
         );
         assert!(Telegram::new(IndividualAddress(0), GroupAddress(0), &[0; MAX_DATA + 1]).is_err());
+        let over = Telegram {
+            source: IndividualAddress(0),
+            destination: GroupAddress(0),
+            data: vec![0; MAX_DATA + 1],
+        };
+        assert!(
+            over.encode(L_DATA_REQ).is_err(),
+            "a length its byte cannot say"
+        );
     }
 
     #[test]
     fn what_is_not_a_group_value_write_is_refused() {
         let bytes = Telegram::new(IndividualAddress(0x110a), GroupAddress(0x0a03), b"x")
             .expect("telegram")
-            .encode(L_DATA_REQ);
+            .encode(L_DATA_REQ)
+            .expect("encode");
         assert!(Telegram::decode(&bytes[..8]).is_err(), "cut off");
         assert!(Telegram::decode(&bytes[..11]).is_err(), "length");
         let mut bad = bytes.clone();
