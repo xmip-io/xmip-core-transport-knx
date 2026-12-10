@@ -26,6 +26,7 @@ pub const DATA_CONNECTION_ERROR: u8 = 0x26;
 const CHANNEL: u8 = 1;
 
 /// The tunnel a client holds open: who it is, and the Stream arriving.
+#[derive(Debug)]
 struct Tunnel {
     peer: SocketAddr,
     group: GroupAddress,
@@ -37,7 +38,7 @@ struct Tunnel {
 
 /// The tunnel open on a Receive Location's socket, kept between receives.
 /// A copy of a transport serves its own, as a kept socket is its own.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Interface {
     tunnel: Mutex<Option<Tunnel>>,
 }
@@ -63,6 +64,11 @@ impl Interface {
     /// # Errors
     /// Where the socket could not be read, or the client broke the
     /// protocol.
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "the tunnel is held while it is served, so a second serve on the socket waits \
+                  and takes no telegram of the Stream this one assembles"
+    )]
     pub fn serve(
         &self,
         socket: &UdpSocket,
@@ -123,10 +129,12 @@ impl Interface {
                             Verdict::Accepted | Verdict::Refused(_) => tunnelling::OK,
                             Verdict::Failed => DATA_CONNECTION_ERROR,
                         };
-                        answering.send(&acknowledgement(sequence, status).encode())
+                        answering.send(&acknowledgement(sequence, status).encode()?)
                     });
                     let from = tunnel.peer;
-                    return Ok(Some(Arrived::whole(origin, bytes, verdict).from_peer(from)));
+                    return Ok(Some(
+                        Arrived::whole(origin, bytes, verdict).observing_peer(from),
+                    ));
                 }
                 Service::DisconnectRequest { .. } => {
                     *open = None;
@@ -172,7 +180,7 @@ const fn acknowledgement(sequence: u8, status: u8) -> Service {
 
 fn answer(socket: &UdpSocket, peer: SocketAddr, service: &Service) -> Result<()> {
     socket
-        .send_to(&service.encode(), peer)
+        .send_to(&service.encode()?, peer)
         .map(drop)
         .map_err(|e| classify("answering the client", &e))
 }

@@ -59,24 +59,19 @@ pub enum Service {
 
 impl Service {
     /// The frame as the datagram carries it.
-    #[must_use]
-    pub fn encode(&self) -> Vec<u8> {
+    ///
+    /// # Errors
+    /// A frame longer than its header's total length can say.
+    pub fn encode(&self) -> Result<Vec<u8>> {
         let (service, body): (u16, Vec<u8>) = match self {
-            Self::ConnectRequest => {
-                let mut body = HPAI.to_vec();
-                body.extend_from_slice(&HPAI);
-                body.extend_from_slice(&CRI);
-                (CONNECT_REQUEST, body)
-            }
+            Self::ConnectRequest => (CONNECT_REQUEST, [&HPAI[..], &HPAI, &CRI].concat()),
             Self::ConnectResponse {
                 channel,
                 status,
                 address,
             } => {
-                let mut body = vec![*channel, *status];
-                body.extend_from_slice(&HPAI);
-                body.extend_from_slice(&[0x04, 0x04]);
-                body.extend_from_slice(&address.to_be_bytes());
+                let head = [*channel, *status];
+                let body = [&head[..], &HPAI, &[0x04, 0x04], &address.to_be_bytes()].concat();
                 (CONNECT_RESPONSE, body)
             }
             Self::TunnellingRequest {
@@ -84,8 +79,7 @@ impl Service {
                 sequence,
                 cemi,
             } => {
-                let mut body = vec![0x04, *channel, *sequence, 0x00];
-                body.extend_from_slice(cemi);
+                let body = [&[0x04, *channel, *sequence, 0x00][..], cemi.as_slice()].concat();
                 (TUNNELLING_REQUEST, body)
             }
             Self::TunnellingAck {
@@ -94,20 +88,25 @@ impl Service {
                 status,
             } => (TUNNELLING_ACK, vec![0x04, *channel, *sequence, *status]),
             Self::DisconnectRequest { channel } => {
-                let mut body = vec![*channel, 0x00];
-                body.extend_from_slice(&HPAI);
+                let body = [&[*channel, 0x00][..], &HPAI].concat();
                 (DISCONNECT_REQUEST, body)
             }
             Self::DisconnectResponse { channel, status } => {
                 (DISCONNECT_RESPONSE, vec![*channel, *status])
             }
         };
-        let total = u16::try_from(6 + body.len()).unwrap_or(u16::MAX);
-        let mut out = HEADER.to_vec();
+        // The total counts the six bytes of header too.
+        let total = body
+            .len()
+            .checked_add(6)
+            .and_then(|counted| u16::try_from(counted).ok())
+            .ok_or_else(|| protocol_error("a frame longer than its total length can say"))?;
+        let mut out = Vec::with_capacity(usize::from(total));
+        out.extend_from_slice(&HEADER);
         out.extend_from_slice(&service.to_be_bytes());
         out.extend_from_slice(&total.to_be_bytes());
-        out.extend(body);
-        out
+        out.extend_from_slice(&body);
+        Ok(out)
     }
 
     /// The frame `bytes` carry.
@@ -116,18 +115,18 @@ impl Service {
     /// Not a KNXnet/IP 1.0 header, a total length the bytes do not match, a
     /// service this crate does not carry, or a body cut off.
     pub fn decode(bytes: &[u8]) -> Result<Self> {
-        let (head, body) = bytes
-            .split_at_checked(6)
+        let ([version @ .., s0, s1, t0, t1], body) = bytes
+            .split_first_chunk::<6>()
             .ok_or_else(|| protocol_error("a frame cut off inside its header"))?;
-        if head[..2] != HEADER {
+        if *version != HEADER {
             return Err(protocol_error("not a KNXnet/IP 1.0 header"));
         }
-        if usize::from(u16::from_be_bytes([head[4], head[5]])) != bytes.len() {
+        if usize::from(u16::from_be_bytes([*t0, *t1])) != bytes.len() {
             return Err(protocol_error("a total length the frame does not match"));
         }
         let cut = || protocol_error("a body cut off");
         let at = |index: usize| body.get(index).copied().ok_or_else(cut);
-        match u16::from_be_bytes([head[2], head[3]]) {
+        match u16::from_be_bytes([*s0, *s1]) {
             CONNECT_REQUEST => Ok(Self::ConnectRequest),
             CONNECT_RESPONSE => Ok(Self::ConnectResponse {
                 channel: at(0)?,
@@ -164,6 +163,7 @@ impl Service {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::assert_matches;
 
     #[test]
     fn every_service_reads_back_as_it_was_written() {
@@ -191,12 +191,12 @@ mod tests {
             },
         ];
         for service in services {
-            let bytes = service.encode();
+            let bytes = service.encode().expect("encode");
             assert_eq!(&bytes[..2], &HEADER);
             assert_eq!(usize::from(bytes[5]), bytes.len());
             assert_eq!(Service::decode(&bytes).expect("decode"), service);
         }
-        let connect = Service::ConnectRequest.encode();
+        let connect = Service::ConnectRequest.encode().expect("encode");
         assert_eq!(connect.len(), 26, "header, two HPAIs, CRI");
         assert_eq!(&connect[2..4], &[0x02, 0x05]);
     }
@@ -208,18 +208,19 @@ mod tests {
             sequence: 0,
             status: OK,
         }
-        .encode();
-        assert!(Service::decode(&bytes[..5]).is_err(), "cut off");
-        assert!(Service::decode(&bytes[..9]).is_err(), "total length");
+        .encode()
+        .expect("encode");
+        assert_matches!(Service::decode(&bytes[..5]), Err(_), "cut off");
+        assert_matches!(Service::decode(&bytes[..9]), Err(_), "total length");
         let mut bad = bytes.clone();
         bad[0] = 0x05;
-        assert!(Service::decode(&bad).is_err(), "not the header");
+        assert_matches!(Service::decode(&bad), Err(_), "not the header");
         let mut bad = bytes.clone();
         bad[3] = 0x30;
-        assert!(Service::decode(&bad).is_err(), "routing indication");
+        assert_matches!(Service::decode(&bad), Err(_), "routing indication");
         let mut bad = bytes;
         bad[6] = 0x05;
         bad[3] = 0x20;
-        assert!(Service::decode(&bad).is_err(), "connection header length");
+        assert_matches!(Service::decode(&bad), Err(_), "connection header length");
     }
 }

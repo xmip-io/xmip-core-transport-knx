@@ -50,9 +50,9 @@ mod tests {
         declared.assert_sound();
 
         let given = [given("group", "1/2/4"), given("timeout", "2s")];
-        let sender = KnxTransport::open("192.168.1.20:3671", Applies::Send, &given).expect("built");
+        let sender = KnxTransport::open("192.0.2.20:3671", Applies::Send, &given).expect("built");
         assert_eq!(sender.bind, ANY_LOCAL);
-        assert_eq!(sender.interface, "192.168.1.20:3671");
+        assert_eq!(sender.interface, "192.0.2.20:3671");
         assert_eq!(sender.group, GroupAddress::new(1, 2, 4));
         assert_eq!(sender.timeout, Duration::from_secs(2));
 
